@@ -1,116 +1,95 @@
-
 import { useState } from "react";
+import axios from "axios";
 import "./App.css";
 
-function loadRazorpayScript() {
-    return new Promise((resolve) => {
-        const script = document.createElement("script");
+const loadRazorpay = () =>
+  new Promise((resolve, reject) => {
+    if (window.Razorpay) return resolve(); // already loaded
 
-        script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.onload = resolve;
+    script.onerror = () => reject(new Error("Razorpay SDK failed to load"));
+    document.body.appendChild(script);
+  });
 
-        script.onload = () => resolve(true);
-        script.onerror = () => resolve(false);
+const createOrder = async () => {
+  const { data } = await axios.post(
+    `${import.meta.env.VITE_BACKEND_URL}/api/payment/create-order`,
+  );
 
-        document.body.appendChild(script);
-    });
-}
+  if (!data.success) throw new Error(data.message || "Order creation failed");
+  return data.order;
+};
+
+const verifyPayment = (paymentResponse) => {
+  const { data } = axios.post(
+    `${import.meta.env.VITE_BACKEND_URL}/api/payment/verify-payment`,
+    paymentResponse,
+  );
+
+  if (!data.success) {
+    throw new Error(data.message || "Payment verification failed");
+  }
+
+  return data;
+};
+    
+const openCheckout = (order) => {
+  const razorpay = new window.Razorpay({
+    key: import.meta.env.VITE_RAZORPAY_KEY_ID,
+    order_id: order.id,
+    amount: order.amount,
+    currency: order.currency,
+    name: "Payment Integration",
+    description: "Test Transaction",
+    theme: { color: "#3399cc" },
+    handler: async (response) => {
+      console.log("Payment Response:", response);
+      // alert("Payment response received. Verification is pending.");
+      const result = await verifyPayment(response);
+
+      alert(result.message);
+      console.log("Verification Result:", result);
+    },
+    modal: {
+      ondismiss: () => console.log("Checkout popup closed"),
+    },
+  });
+
+  razorpay.on("payment.failed", ({ error }) => {
+    console.log("Payment Failed:", error);
+    alert(error.description || "Payment failed");
+  });
+
+  razorpay.open();
+};
 
 function App() {
-    const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(false);
 
-    const handlePayment = async () => {
-        try {
-            setLoading(true);
+  const handlePayment = async () => {
+    setLoading(true);
+    try {
+      await loadRazorpay();
+      openCheckout(await createOrder());
+    } catch (error) {
+      console.error("Payment Error:", error);
+      alert(error.response?.data?.message || error.message);
+    } finally {
+      setLoading(false);
+    }
+  };
 
-            // 1. Load Razorpay Checkout SDK
-            const scriptLoaded = await loadRazorpayScript();
-
-            if (!scriptLoaded) {
-                throw new Error("Razorpay SDK failed to load");
-            }
-
-            // 2. Create order from backend
-            const response = await fetch(
-                `${import.meta.env.VITE_BACKEND_URL}/api/payment/create-order`,
-                {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json"
-                    }
-                }
-            );
-
-            const data = await response.json();
-
-            if (!response.ok || !data.success) {
-                throw new Error(data.message || "Order creation failed");
-            }
-
-            const order = data.order;
-
-            // 3. Configure Razorpay Checkout
-            const options = {
-                key: import.meta.env.VITE_RAZORPAY_KEY_ID,
-                amount: order.amount,
-                currency: order.currency,
-
-                name: "Payment Integration",
-                description: "Test Transaction",
-
-                order_id: order.id,
-
-                handler: function (paymentResponse) {
-                    console.log("Payment Response:", paymentResponse);
-
-                    alert("Payment response received. Verification is pending.");
-                },
-
-                modal: {
-                    ondismiss: function () {
-                        console.log("Checkout popup closed");
-                    }
-                },
-
-                theme: {
-                    color: "#3399cc"
-                }
-            };
-
-            // 4. Open Razorpay Checkout
-            const razorpay = new window.Razorpay(options);
-
-            razorpay.on("payment.failed", function (response) {
-                console.log("Payment Failed:", response.error);
-
-                alert(
-                    response.error.description || "Payment failed"
-                );
-            });
-
-            razorpay.open();
-
-        } catch (error) {
-            console.error("Payment Error:", error);
-            alert(error.message);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    return (
-        <div className="container">
-            <h1>Razorpay Payment Integration</h1>
-
-            <h2>Amount: ₹100</h2>
-
-            <button
-                onClick={handlePayment}
-                disabled={loading}
-            >
-                {loading ? "Please wait..." : "Pay Now"}
-            </button>
-        </div>
-    );
+  return (
+    <div className="container">
+      <h1>Razorpay Payment Integration</h1>
+      <h2>Amount: ₹100</h2>
+      <button onClick={handlePayment} disabled={loading}>
+        {loading ? "Please wait..." : "Pay Now"}
+      </button>
+    </div>
+  );
 }
 
 export default App;
